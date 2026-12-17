@@ -1,0 +1,106 @@
+name: Build Amar Khamar APK
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "AmarKhamar-v9.1.zip"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-amar-khamar-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Download repository files
+        uses: actions/checkout@v4
+
+      - name: Open Amar Khamar v9.1 project
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ZIP_FILE="AmarKhamar-v9.1.zip"
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: $ZIP_FILE was not found in the repository."
+            echo "Files currently in the repository:"
+            ls -la
+            exit 1
+          fi
+
+          echo "Using $ZIP_FILE"
+          sha256sum "$ZIP_FILE"
+
+          rm -rf _project
+          mkdir _project
+          unzip -q "$ZIP_FILE" -d _project
+
+          SETTINGS_FILE="$(find _project -name 'settings.gradle.kts' -print -quit)"
+
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: settings.gradle.kts was not found inside $ZIP_FILE."
+            find _project -maxdepth 4 -print
+            exit 1
+          fi
+
+          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          echo "Project found at: $PROJECT_DIR"
+
+          cp -a "$PROJECT_DIR"/. .
+          rm -rf _project
+
+          test -f settings.gradle.kts
+          test -f app/build.gradle.kts
+
+          # Proof that this is the fixed v9 code, not the old zip.
+          grep -q 'versionName = "9.1"' app/build.gradle.kts
+          grep -q 'import androidx.compose.foundation.layout.padding' \
+            app/src/main/java/com/abdurrahman/amarkhamar/OtherScreens.kt
+          echo "Fixed v9.1 code verified: version 9.1 and padding import found."
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-34 build-tools;34.0.0"
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.7"
+
+      - name: Build debug APK
+        shell: bash
+        run: gradle :app:assembleDebug --stacktrace --no-daemon
+
+      - name: Check APK file
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_FILE="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK_FILE"
+          ls -lh "$APK_FILE"
+
+      - name: Upload Amar Khamar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AmarKhamar-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
